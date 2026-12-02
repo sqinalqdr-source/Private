@@ -1,0 +1,52 @@
+name: Decode and rebuild APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install tools (apktool, jadx, build-tools)
+        run: |
+          sudo apt-get update && sudo apt-get install -y zipalign apksigner unzip
+          wget -q https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar -O apktool.jar
+          wget -q https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip -O jadx.zip
+          unzip -q jadx.zip -d jadx
+
+      - name: Unzip the uploaded package
+        run: |
+          unzip -q Like_Story_1_7_5_extracted.zip -d work
+
+      - name: Decode with Apktool (smali + XML + resources)
+        run: java -jar apktool.jar d work/original/Like_Story_1_7_5.apk -o decoded -f
+
+      - name: Decompile to Java with JADX
+        run: ./jadx/bin/jadx -d jadx_out work/original/Like_Story_1_7_5.apk || true
+
+      - name: Rebuild APK
+        run: java -jar apktool.jar b decoded -o rebuilt-unsigned.apk
+
+      - name: Align and sign (new debug key - NOT the original key)
+        run: |
+          keytool -genkeypair -keystore debug.jks -storepass android -keypass android \
+            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
+          zipalign -f 4 rebuilt-unsigned.apk rebuilt-aligned.apk
+          apksigner sign --ks debug.jks --ks-pass pass:android --out rebuilt-signed.apk rebuilt-aligned.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: |
+            rebuilt-signed.apk
+            decoded
+            jadx_out
